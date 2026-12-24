@@ -27,12 +27,13 @@ import {
 import { evaluateGrant, type MemoryAction, type MemorySession, type ReceiptState } from '../memory'
 import type { MemoryFeatureFlags } from '../memory/rollout'
 import { defaultDeps, research, type EnvReader, type ResearchSource } from './research'
-import { buildCard, cardDeps, wikipediaImage, type CardDeps } from './card-builder'
+import { buildCard, cardDeps, composeLive, wikipediaImage, type CardDeps } from './card-builder'
 import { MIN_PICTURES, findPictures, galleryCard, imageDeps } from './images'
 import { cardFromMaterials, describeCard, mergeCards, portraitSubject } from '../cards/from-materials'
+import { growing, withMapWhenFound } from '../cards/grow'
 import { SKILLS, describeSkill } from './skills'
 import { openMeteo, runWeather } from './weather'
-import { runMap, withCardMap } from './maps'
+import { runMap, withCardMap, withPlacesMap } from './maps'
 import { runIllustration } from './illustration'
 import type { CoarseLocation } from '../location'
 import { fromLegacy } from '../cards/legacy'
@@ -581,16 +582,30 @@ async function runResearch(
       { signal: context.signal, timezone: context.timezone, location: context.location ?? null },
     ).catch(() => card)
   }
+  // The places a composed card names, pinned together, before the one-place map is tried.
+  const pinned = (card: CardV2, places: string[]): Promise<CardV2> => {
+    const publicToken = context.env('MAPBOX_PUBLIC_TOKEN')?.trim() ?? ''
+    if (!publicToken || !places.length) return Promise.resolve(card)
+    const fetcher = (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init)
+    return withPlacesMap(card, places, { fetch: fetcher, publicToken, serverToken: context.env('MAPBOX_SERVER_TOKEN')?.trim() || publicToken, now: Date.now }, context.signal).catch(() => card)
+  }
   const drawn = cardFromMaterials(question, result.materials, Date.now())
   if (!drawn) {
-    const written = buildCard(question, result, cards, context.signal, deep).then((card) => (card ? mapped(fromLegacy(card, deep ? 'wide' : undefined)) : null))
+    // Composed for what the answer is: a roster as a table and chart, a history
+    // as a timeline, places on a map. It goes up with its first sentence and
+    // grows by patches as the rest is written and the map is found.
+    const { card, patches } = growing(
+      withMapWhenFound(composeLive(question, result, cards, context.signal, deep), async (draft, places) =>
+        mapped(await pinned(draft, places)),
+      ),
+    )
     // A deep brief is long so the card can be full, not so the voice can read it all.
     const content = deep
       ? `${result.brief}
 
 All of this is going onto a card on the user's screen. Say only the heart of it, in under sixty words, and leave the detail to the card.`
       : result.brief
-    return { ok: true, content, summary: how, links: result.sources, card: written }
+    return { ok: true, content, summary: how, links: result.sources, card, cardPatches: patches }
   }
   const content = `${result.brief}\n\nOn the user's screen now: ${describeCard(drawn)}. Refer to it rather than reading it out.`
 

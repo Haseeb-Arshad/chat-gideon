@@ -18,6 +18,7 @@ import { fromLegacy } from './legacy'
 import { isAdvancedForm } from './advanced-types'
 import { readAdvancedChart, readEvidence } from './advanced-validation'
 import { isRecipeId, preferredSize } from './recipes'
+import { MAX_GROUP_CHILDREN, MAX_NEST_DEPTH, fitBlocks } from './degrade'
 import { readIllustrationHtml } from '../illustrations/validation'
 import {
   BLOCK_TYPES,
@@ -37,6 +38,7 @@ import {
   type ChipsBlock,
   type ForecastDay,
   type ForecastHour,
+  type GroupBlock,
   type ListItem,
   type LngLat,
   type MapPin,
@@ -281,6 +283,9 @@ function readChart(input: Input): ChartBlock | null {
 /** One block's own fields, or null when it has nothing it could draw. */
 function readBody(type: BlockType, input: Input, sources: number): BlockBody | null {
   switch (type) {
+    // A group needs its depth, so readBlocks reads it.
+    case 'group':
+      return null
     case 'illustration': {
       const title = text(input.title, 100)
       const summary = text(input.summary, 800)
@@ -502,9 +507,13 @@ function weatherCode(value: unknown): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 99 ? value : 3
 }
 
-export function readBlocks(value: unknown, sources: number): Block[] {
+/**
+ * The blocks in a list, read one by one. A group reads its children one level
+ * deeper. Ids are shared across the whole card, so every block can be found by
+ * its id wherever it sits, and no two can share one.
+ */
+export function readBlocks(value: unknown, sources: number, depth = 0, ids = new Set<string>()): Block[] {
   const blocks: Block[] = []
-  const ids = new Set<string>()
   for (const item of list(value, 40)) {
     if (!isObject(item)) continue
     const type = item.type as BlockType
@@ -512,6 +521,11 @@ export function readBlocks(value: unknown, sources: number): Block[] {
     if (!BLOCK_TYPES.includes(type)) continue
     const id = text(item.id, 64)
     if (!id || ids.has(id)) continue
+    if (type === 'group') {
+      const group = readGroup(item, id, sources, depth, ids)
+      if (group) blocks.push(group)
+      continue
+    }
     const body = readBody(type, item, sources)
     if (!body) continue
     ids.add(id)
@@ -521,13 +535,40 @@ export function readBlocks(value: unknown, sources: number): Block[] {
   return blocks
 }
 
+/**
+ * A group, or nothing. A group inside the deepest level allowed is refused
+ * whole rather than flattened into a guess. Pictures are left out of a group:
+ * the card lays its own picture out, not a row of blocks.
+ */
+function readGroup(input: Input, id: string, sources: number, depth: number, ids: Set<string>): GroupBlock | null {
+  if (depth >= MAX_NEST_DEPTH) return null
+  ids.add(id)
+  const children = readBlocks(input.children, sources, depth + 1, ids)
+    .filter((child) => child.type !== 'media')
+    .slice(0, MAX_GROUP_CHILDREN)
+  if (!children.length) {
+    ids.delete(id)
+    return null
+  }
+  const cite = readCite(input.cite, sources)
+  return {
+    type: 'group',
+    id,
+    slot: text(input.slot, 32) || 'body',
+    layout: input.layout === 'row' ? 'row' : 'column',
+    children,
+    ...(cite ? { cite } : {}),
+  }
+}
+
 function readV2(input: Input): CardV2 | null {
   const title = text(input.title, 160)
   if (!title) return null
   const recipe = isRecipeId(input.recipe) ? input.recipe : 'answer'
   const size = CARD_SIZES.includes(input.size as CardSize) ? (input.size as CardSize) : preferredSize(recipe)
   const sources = readSources(input.sources)
-  const blocks = readBlocks(input.blocks, sources.length)
+  // Fitted to the size the card has, so nothing reaches the screen that its room cannot hold.
+  const blocks = fitBlocks(readBlocks(input.blocks, sources.length), size)
   if (!blocks.length) return null
   return {
     schema: CARD_SCHEMA,

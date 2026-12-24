@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { numbersIn } from '../cards'
-import { briefBody, buildCard, cardDeps } from './card-builder'
+import { briefBody, buildCard, cardDeps, composeLive, forgetCards } from './card-builder'
 import type { ResearchResult } from './research'
 
 /**
@@ -61,7 +61,41 @@ const CASES: Array<{ question: string; brief: string; kind: string | null; image
   },
 ]
 
+/** A brief with a table in it, which is the card that takes longest to write. */
+const ROSTER = {
+  question: 'What are the five highest mountains?',
+  brief:
+    'The five highest mountains above sea level are Everest at 8,849 metres, first climbed in 1953; K2 at 8,611 metres, first climbed in 1954; Kangchenjunga at 8,586 metres, first climbed in 1955; Lhotse at 8,516 metres, first climbed in 1956; and Makalu at 8,485 metres, first climbed in 1955. All five are in the Himalaya or the Karakoram.\nSources: Highest mountains | Britannica https://www.britannica.com/science/mountain',
+}
+
 describe.skipIf(!live)('live cards', () => {
+  it('puts a card up before it has finished writing it', { timeout: 120_000 }, async () => {
+    loadEnv()
+    const deps = cardDeps((name) => process.env[name]?.trim() || undefined)
+    expect(deps.openrouterHeaders, 'OPENROUTER_API_KEY is needed').not.toBeNull()
+
+    for (const { question, brief } of [ROSTER, CASES[0], CASES[1]]) {
+      forgetCards()
+      const result: ResearchResult = {
+        ok: true,
+        brief,
+        sources: [{ title: 'Source', url: brief.match(/https:\/\/\S+/)?.[0] ?? 'https://example.org' }],
+        materials: [],
+        via: 'agent',
+        model: 'fixed',
+        searches: 1,
+        ms: 0,
+      }
+      const startedAt = Date.now()
+      const drawings: Array<{ ms: number; size: string; blocks: string }> = []
+      for await (const { card } of composeLive(question, result, deps, new AbortController().signal)) {
+        drawings.push({ ms: Date.now() - startedAt, size: card.size, blocks: card.blocks.map((block) => block.type).join(' ') })
+      }
+      report({ question, firstMs: drawings[0]?.ms, wholeMs: drawings.at(-1)?.ms, drawings })
+      expect(drawings.length, question).toBeGreaterThan(1)
+    }
+  })
+
   it('draws the right card, or none, from real briefs', { timeout: 120_000 }, async () => {
     loadEnv()
     const deps = cardDeps((name) => process.env[name]?.trim() || undefined)

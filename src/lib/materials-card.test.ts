@@ -67,7 +67,7 @@ function world() {
         ],
       ])
     }
-    if (body.stream === true) return chat.shift() ?? Response.json({}, { status: 500 })
+    if (body.stream === true && !body.response_format) return chat.shift() ?? Response.json({}, { status: 500 })
     if (body.response_format) {
       // The model-written card, drawn from the brief.
       return Response.json({
@@ -117,7 +117,7 @@ describe('a card from figures', () => {
     expect(patch.blocks[0]).toMatchObject({ slot: 'summary', paragraphs: ["Japan's population peaked in 2010 and was 123,366,734 in 2025."] })
 
     // The speaking model is told what is showing, so it refers to the chart rather than reading it.
-    const answering = calls.filter((call) => call.body.stream === true)[1]
+    const answering = calls.filter((call) => call.body.stream === true && !call.body.response_format)[1]
     const tool = (answering.body.messages as Array<{ role: string; content: string }>).find((message) => message.role === 'tool')
     expect(tool?.content).toContain("On the user's screen now: a chart of population for Japan, 1960 to 2025.")
   })

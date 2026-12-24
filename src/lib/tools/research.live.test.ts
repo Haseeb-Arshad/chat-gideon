@@ -55,7 +55,7 @@ describe.skipIf(!live)('live research', () => {
     const real = globalThis.fetch
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const body = init?.body ? JSON.parse(String(init.body)) : {}
-      if (String(input).includes('openrouter.ai') && body.stream === true) return real(input, init)
+      if (String(input).includes('openrouter.ai') && body.stream === true && !body.response_format) return real(input, init)
       return Response.json({ choices: [{ message: { content: 'A fixed brief for routing.' } }] })
     }) as typeof fetch
 

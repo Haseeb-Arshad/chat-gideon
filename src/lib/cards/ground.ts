@@ -80,6 +80,57 @@ export function grounded(text: string, known: Set<string>): boolean {
   return quantities(text).every((quantity) => known.has(quantityKey(quantity)))
 }
 
+type Reading = Omit<Quantity, 'number'>
+
+/**
+ * What a column heading says the numbers under it are in: "Height (metres)",
+ * "Valuation (USD billions)". There is more than one reading where the source
+ * may have written the same thing another way, and none where the heading names
+ * nothing in brackets.
+ */
+function headingReadings(heading: string): Reading[] {
+  const said = heading.match(/\(([^()]+)\)\s*$/)?.[1]
+  if (!said) return []
+  const sign = said.match(/[$€£]/)?.[0] ?? ''
+  const code = said.match(/\b(?:usd|eur|gbp)\b/i)?.[0].toLowerCase() ?? ''
+  let rest = said.replace(/US(?=\$)|[$€£]|\b(?:usd|eur|gbp)\b/gi, ' ').trim()
+  // A lone letter is a magnitude beside money ("$m"). Without it, "m" may be metres or millions.
+  const word = rest.match(sign || code ? /\b(thousand|million|billion|trillion|bn|mn|tn|k|m|b|t)s?\b/i : /\b(thousand|million|billion|trillion|bn|mn|tn|k)s?\b/i)
+  const scales: Record<string, string> = { k: 'thousand', m: 'million', mn: 'million', b: 'billion', bn: 'billion', t: 'trillion', tn: 'trillion' }
+  const scale = word ? (scales[word[1].toLowerCase()] ?? word[1].toLowerCase()) : ''
+  if (word) rest = rest.replace(word[0], ' ').trim()
+
+  if (sign) return [{ scale, unit: '', currency: sign }]
+  // A currency named by its code may be written by its sign in the source, or the other way about.
+  if (code) return [{ scale, unit: code, currency: '' }, { scale, unit: '', currency: { usd: '$', eur: '€', gbp: '£' }[code]! }]
+  if (rest.toLowerCase() === 'm') return [{ scale, unit: 'm', currency: '' }, { scale: 'million', unit: '', currency: '' }]
+  return [{ scale, unit: quantities(`1 ${rest}`)[0]?.unit ?? '', currency: '' }]
+}
+
+/**
+ * `grounded`, for a cell under a column heading. A bare "8,849" under "Height
+ * (metres)" says 8,849 metres, and is checked as that. The heading only fills
+ * in what the cell leaves unsaid: a cell's own unit or currency still has to be
+ * the source's.
+ */
+export function groundedUnder(text: string, heading: string, known: Set<string>): boolean {
+  const readings = headingReadings(heading)
+  return quantities(text).every(
+    (quantity) =>
+      known.has(quantityKey(quantity)) ||
+      readings.some((reading) =>
+        known.has(
+          quantityKey({
+            number: quantity.number,
+            scale: quantity.scale || reading.scale,
+            unit: quantity.unit || reading.unit,
+            currency: quantity.currency || reading.currency,
+          }),
+        ),
+      ),
+  )
+}
+
 /** Keeps only the sentences whose numbers all come from what is known. */
 export function groundedSentences(text: string, known: Set<string>): string {
   return text

@@ -374,6 +374,18 @@ export interface IllustrationBlock extends BlockBase {
   html: string
 }
 
+/**
+ * Artifacts nested inside one artifact: a row or a column of blocks that keep
+ * their own types, so a chart can sit beside its table in one panel. Groups
+ * nest two levels deep at most, and a group with a single child is that child
+ * (see `degrade.ts`).
+ */
+export interface GroupBlock extends BlockBase {
+  type: 'group'
+  layout: 'row' | 'column'
+  children: Block[]
+}
+
 export type Block =
   | IllustrationBlock
   | HeadlineBlock
@@ -394,10 +406,12 @@ export type Block =
   | ForecastBlock
   | MeterBlock
   | MapBlock
+  | GroupBlock
 
 export type BlockType = Block['type']
 
 export const BLOCK_TYPES: readonly BlockType[] = [
+  'group',
   'illustration',
   'headline',
   'stat',
@@ -449,6 +463,8 @@ const SLOT_ORDER: Record<string, number> = {
   media: 0,
   head: 1,
   figure: 2,
+  /** A row of headline numbers, under the headline and its figure. */
+  kpis: 2.5,
   summary: 3,
   body: 3,
   data: 4,
