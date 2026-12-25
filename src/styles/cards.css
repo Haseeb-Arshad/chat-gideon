@@ -208,3 +208,125 @@
 }
 .lab-example { display: grid; gap: 5px; min-width: 0; max-width: 100%; color: #cbd5e1; font-size: 12px; }
 .lab-example select { min-width: 0; max-width: 100%; color: inherit; background: #101722; border: 1px solid #46536a; border-radius: 5px; padding: 5px; }
+
+/* -- Composed cards: headline numbers and panels ----------------------------- */
+
+/*
+ * A row of headline numbers. Each tile rises in turn, its number counts up to
+ * itself (CountUp), and a hairline fills beneath it as it lands, so the row
+ * arrives as a sequence rather than a block.
+ */
+.card-body > :is(.card-kpis, .card-panels) {
+  animation: none;
+}
+
+/* What was already up stays up when the card rearranges it round something new. */
+.card-body :is(.card-lead, .card-panel)[data-risen] {
+  animation: none;
+}
+
+.card-kpis {
+  display: grid;
+  /* Two to a row at least, however narrow: four numbers stacked are a scroll. */
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, calc(50% - 5px)), 1fr));
+  gap: 10px;
+  margin: 6px 0 4px;
+}
+
+.card-kpi {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  overflow: hidden;
+  animation: card-rise 720ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(140ms + var(--i, 0) * 80ms);
+}
+
+.card-kpi strong {
+  color: #fff;
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 3.4cqw, 2.3rem);
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.card-kpi span {
+  color: rgba(191, 233, 255, 0.66);
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.card-kpi i {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: linear-gradient(90deg, rgba(191, 233, 255, 0.7), rgba(191, 233, 255, 0));
+  transform-origin: left;
+  animation: kpi-fill 1100ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(260ms + var(--i, 0) * 80ms);
+}
+
+@keyframes kpi-fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/*
+ * Two or more views of the data side by side: a chart beside its table, a map
+ * beside the places it pins. A table of many columns takes a row to itself, and
+ * on a narrow card every panel does.
+ */
+.card-panels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 14px;
+  margin: 6px 0 2px;
+}
+
+/* A table needs more of the row than the chart it sits beside. */
+.card-panel {
+  flex: 1 1 260px;
+  min-width: 0;
+  animation: card-rise 720ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(140ms + var(--i, 0) * 80ms);
+}
+
+.card-panel[data-type='table'] {
+  flex: 1.5 1 400px;
+}
+
+.card-panel[data-span='row'] {
+  flex-basis: 100%;
+}
+
+/* The pieces inside a panel already rose with it. */
+.card-panel > * {
+  margin-top: 0;
+}
+
+/* A bar in a table's cell grows from its start once the table has risen. */
+.table-inline-bar {
+  transform-origin: left;
+  animation: kpi-fill 1000ms cubic-bezier(0.22, 1, 0.36, 1) 520ms backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-kpi,
+  .card-kpi i,
+  .card-panel,
+  .table-inline-bar {
+    animation: none;
+  }
+}

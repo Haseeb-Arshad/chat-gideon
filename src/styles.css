@@ -2,6 +2,7 @@
 @import './styles/cards.css';
 @import './styles/blocks.css';
 @import './styles/memory.css';
+@import './styles/groups.css';
 
 /* Register only licensed files present in public/fonts; other faces use the fallback stacks. */
 @font-face {

@@ -1027,9 +1027,9 @@ export function AgentPage() {
             : entry,
         ),
       )
-      // A drawing being written grows twice a second; the screen is recorded
-      // once it has finished, not at every stroke.
-      if (!(patch.partial && patch.blocks.some((block) => block.type === 'illustration'))) recordArtifactDisplay(id.split(':', 1)[0] || id)
+      // A card or a drawing being written grows several times over; the screen
+      // is recorded once it has finished, not at every stroke.
+      if (!patch.partial) recordArtifactDisplay(id.split(':', 1)[0] || id)
     },
     [recordArtifactDisplay, updateStage],
   )

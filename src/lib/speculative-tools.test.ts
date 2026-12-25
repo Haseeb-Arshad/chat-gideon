@@ -84,7 +84,7 @@ function world(chat: Response[], researcher: unknown[]) {
         ],
       })
     }
-    if (body.stream === true) return chat.shift() ?? Response.json({}, { status: 500 })
+    if (body.stream === true && !body.response_format) return chat.shift() ?? Response.json({}, { status: 500 })
     return Response.json(researcher.shift() ?? {}, { status: researcher.length >= 0 ? 200 : 500 })
   }) as unknown as typeof fetch
   return calls
@@ -197,7 +197,7 @@ describe('research through the agent loop', () => {
     })
 
     // The speaking model heard the brief, and knows it already said the filler.
-    const answerRound = calls.filter((call) => call.body.stream === true)[1]
+    const answerRound = calls.filter((call) => call.body.stream === true && !call.body.response_format)[1]
     const messages = answerRound.body.messages as Array<{ role: string; content: string }>
     expect(messages.find((message) => message.role === 'tool')?.content).toContain('high of 17C')
     expect(messages.filter((message) => message.role === 'assistant').at(-1)?.content).toBe(said[0])

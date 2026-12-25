@@ -14,7 +14,8 @@
  * a request needs is refused, and the public one is tried in its place.
  */
 
-import { MAP_SOURCES, STEPS_WITHIN_METRES, ZOOM, stillUrl, zoomFor, coordinates, crowFlies, distance, duration, nearbyCard, placeCard, routeCard, thinLine, type MapPlace, type NearbyPlace, type PlaceKind, type Travel } from '../cards/maps'
+import { MAP_SOURCES, STEPS_WITHIN_METRES, ZOOM, boundsOf, stillUrl, zoomFor, coordinates, crowFlies, distance, duration, nearbyCard, placeCard, routeCard, thinLine, type MapPlace, type NearbyPlace, type PlaceKind, type Travel } from '../cards/maps'
+import { leaves } from '../cards/degrade'
 import { blockOf, type CardV2, type LngLat, type MapBlock } from '../cards/schema'
 import type { Material, RecordMaterial } from '../cards/materials'
 import { conditionOf, degrees, placeName } from '../cards/weather'
@@ -776,6 +777,30 @@ export async function withCardMap(card: CardV2, question: string, materials: Mat
   if (!found || !('place' in found)) return card
   const { place } = found
   return { ...card, blocks: [...card.blocks, mapBlock(card.title, place.at, place.bounds ? zoomFor(place.bounds) : ZOOM[place.kind], deps.publicToken, place.bounds)] }
+}
+
+/**
+ * A composed card about several places, with each of them pinned. A place is
+ * pinned only when its own Wikipedia article gives its coordinates, the same
+ * test `withCardMap` trusts for one place: a name that is ambiguous or not a
+ * place finds nothing and is left off, never guessed at. Two pins or more make a
+ * map fitted around them; one makes a map of that place; none, no map. Whatever
+ * is still looking when the wait runs out is left off too.
+ */
+export async function withPlacesMap(card: CardV2, places: string[], deps: MapsDeps, signal: AbortSignal): Promise<CardV2> {
+  if (!deps.publicToken || !places.length || blockOf(card, 'map')) return card
+  const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), CARD_MAP_WAIT_MS))
+  const found = await Promise.all(places.map((name) => Promise.race([article(name, deps, signal).catch(() => null), late])))
+  const pins = found.flatMap((place, index) => (place ? [{ id: `p${index}`, label: places[index], at: place.at }] : []))
+  if (!pins.length) return card
+  if (pins.length === 1) {
+    const kind = kindFromDescription(found.find(Boolean)!.description)
+    return { ...card, blocks: [...card.blocks, mapBlock(pins[0].label, pins[0].at, kind === 'landmark' ? ZOOM.landmark - 1 : ZOOM[kind], deps.publicToken)] }
+  }
+  const bounds = boundsOf(pins.map((pin) => pin.at), 0.05)
+  const view = { center: [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2] as LngLat, zoom: Math.min(zoomFor(bounds), 12), pins, bounds }
+  const map: MapBlock = { id: 'map', slot: 'data', type: 'map', view: 'pins', ...view, token: deps.publicToken, still: stillUrl(view, deps.publicToken) }
+  return { ...card, size: card.size === 'feature' ? 'feature' : leaves(card.blocks).some((block) => block.type === 'table' || block.type === 'chart') ? 'feature' : 'wide', blocks: [...card.blocks, map] }
 }
 
 /** For tests: forget which token works, every route and every article. */

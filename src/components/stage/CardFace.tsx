@@ -1,6 +1,6 @@
-import { lazy, Suspense, useMemo } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, type ComponentProps, type ReactNode } from 'react'
 import { hear, saidDays, saidEvents, saidItems, saidPins, saidPoints, saidRows, saidStories, type Heard } from '../../lib/cards/mentions'
-import { blockOf, orderBySlot, type Block, type CardSize, type CardSource, type CardV2, type ForecastBlock, type MediaBlock, type StoriesBlock, type TableBlock } from '../../lib/cards/schema'
+import { blockOf, orderBySlot, type Block, type CardSize, type CardSource, type CardV2, type ForecastBlock, type MediaBlock, type StatBlock, type StoriesBlock, type TableBlock } from '../../lib/cards/schema'
 import { Chips, Note, Quote } from './blocks/Asides'
 import { Chart } from './blocks/Chart'
 import { Forecast, HourStrip, WeatherIcon, WeekDays } from './blocks/Forecast'
@@ -13,7 +13,7 @@ import { List, Steps, Timeline } from './blocks/Sequences'
 import { Sources } from './blocks/Sources'
 import { FrontPage, StoryList } from './blocks/Stories'
 import { Table } from './blocks/Table'
-import { Facts, Headline, Prose, Stat } from './blocks/TextBlocks'
+import { Facts, Headline, Prose, Stat, StatTiles } from './blocks/TextBlocks'
 import { rise, risePlan, useFirst } from './stagger'
 
 /**
@@ -103,6 +103,30 @@ function BodyBlock({ block, start: planned, spoken, front, size, shared, heard, 
       return <Meter block={block} start={start} />
     case 'map':
       return <MapView block={block} start={start} front={front} said={saidPins(block, heard)} />
+    case 'group': {
+      // Artifacts nested in this one keep their own types and rise one after another, from where the group starts.
+      const starts = risePlan(block.children, start).starts
+      return (
+        <div className="card-group" data-layout={block.layout}>
+          {block.children.map((child, index) => (
+            <BodyBlock
+              key={child.id}
+              block={child}
+              start={starts[index]}
+              sources={sources}
+              sourceTable={sourceTable}
+              spoken={spoken}
+              front={front}
+              size={size}
+              shared={shared}
+              heard={heard}
+              drafting={drafting}
+              onAsk={onAsk}
+            />
+          ))}
+        </div>
+      )
+    }
     case 'media':
     case 'gallery':
       // A picture has its own place, and a gallery its own layout.
@@ -110,9 +134,29 @@ function BodyBlock({ block, start: planned, spoken, front, size, shared, heard, 
   }
 }
 
+/**
+ * A wrapper the layout puts round pieces of a card. A card still being written
+ * gets rearranged as it grows, and a wrapper made round pieces already up does
+ * not rise: what is being read must not blink out and arrive again.
+ */
+function Arranged({ up, style, ...props }: ComponentProps<'div'> & { up: boolean }) {
+  const wasUp = useFirst(up)
+  const first = useFirst(style)
+  return <div {...props} style={first} data-risen={wasUp || undefined} />
+}
+
 function ClassicLayout({ card, media, spoken, front, onShape, onMediaError, onAsk }: CardFaceProps) {
   const body = orderBySlot(card.blocks.filter((block) => block.slot !== 'media' && block.type !== 'media'))
-  const { starts, after } = risePlan(body)
+  // The pieces that were up after the last drawing. Ones arriving now rise in a line of
+  // their own, rather than waiting behind pieces that rose some time ago.
+  const up = useRef<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    up.current = new Set(body.map((block) => block.id))
+  })
+  const plan = risePlan(body)
+  const arriving = body.filter((block) => !up.current.has(block.id))
+  const fresh = risePlan(arriving).starts
+  const starts = body.map((block, index) => fresh[arriving.indexOf(block)] ?? plan.starts[index])
   const shared = body.some((block) => block.type === 'chart') && body.some((block) => block.type === 'table')
   const heard = useMemo(() => hear(spoken), [spoken])
   const render = (block: Block) => (
@@ -140,6 +184,31 @@ function ClassicLayout({ card, media, spoken, front, onShape, onMediaError, onAs
   const lead = wide && head.some((block) => block.type === 'headline') && figure.some((block) => block.type === 'stat')
   const rest = lead ? body.filter((block) => block.slot !== 'head' && block.slot !== 'figure') : body
 
+  // Headline numbers stand in a row of tiles, and two or more views of the data
+  // (a chart, its table, a map, a timeline) sit side by side as panels rather
+  // than one long column, so a roster reads as a dashboard and not a scroll.
+  const kpis = rest.filter((block): block is StatBlock => block.slot === 'kpis' && block.type === 'stat')
+  const panels = rest.filter((block) => block.slot === 'data')
+  const paneled = panels.length >= 2
+  const pieces: ReactNode[] = []
+  for (const block of rest) {
+    if (kpis.length >= 2 && kpis.includes(block as StatBlock)) {
+      if (block === kpis[0]) pieces.push(<StatTiles key="kpis" blocks={kpis} starts={kpis.map((each) => starts[body.indexOf(each)])} />)
+    } else if (paneled && panels.includes(block)) {
+      if (block === panels[0]) {
+        pieces.push(
+          <div className="card-panels" key="panels" data-count={panels.length}>
+            {panels.map((panel) => (
+              <Arranged className="card-panel" key={panel.id} up={up.current.has(panel.id)} data-type={panel.type} data-span={spansRow(panel) ? 'row' : undefined} style={rise(starts[body.indexOf(panel)])}>
+                {render(panel)}
+              </Arranged>
+            ))}
+          </div>,
+        )
+      }
+    } else pieces.push(render(block))
+  }
+
   return (
     <>
       {media ? (
@@ -147,16 +216,21 @@ function ClassicLayout({ card, media, spoken, front, onShape, onMediaError, onAs
       ) : null}
       <div className="card-body">
         {lead ? (
-          <div className="card-lead">
+          <Arranged className="card-lead" up={head.every((block) => up.current.has(block.id))}>
             <div className="card-lead-head">{head.map(render)}</div>
             {figure.map(render)}
-          </div>
+          </Arranged>
         ) : null}
-        {rest.map(render)}
-        <Sources sources={card.sources} style={rise(after)} />
+        {pieces}
+        <Sources sources={card.sources} style={rise(plan.after)} />
       </div>
     </>
   )
+}
+
+/** A panel too wide to share its row: a table of many columns, or a map beside nothing it explains. */
+function spansRow(block: Block): boolean {
+  return block.type === 'table' && block.columns.length > 4
 }
 
 function GalleryLayout({ card, front }: CardFaceProps) {

@@ -47,6 +47,9 @@ export function risesIn(block: Block): number {
       return block.pictures.length
     case 'media':
       return 0
+    case 'group':
+      // The pieces of every artifact nested in it, one after another.
+      return block.children.reduce((total, child) => total + risesIn(child), 0)
     case 'stat':
     case 'table':
     case 'timeline':

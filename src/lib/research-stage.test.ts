@@ -151,7 +151,8 @@ function world({ chat, card = EINSTEIN_CARD, judge = { about: 'c1', close: false
         },
       })
     }
-    if (body.stream === true) return chat.shift() ?? Response.json({}, { status: 500 })
+    // The card model streams too, so its requests are told apart by asking for JSON.
+    if (body.stream === true && !body.response_format) return chat.shift() ?? Response.json({}, { status: 500 })
     const system = String((body.messages as Array<{ content?: string }> | undefined)?.[0]?.content ?? '')
     if (system.includes('keep the screen')) {
       return Response.json({ choices: [{ message: { content: JSON.stringify(judge) } }] })
@@ -262,7 +263,7 @@ describe('pictures', () => {
     ])
 
     // The speaking model is told what is showing, and asked for one line.
-    const answerRound = calls.filter((call) => call.body.stream === true)[1]
+    const answerRound = calls.filter((call) => call.body.stream === true && !call.body.response_format)[1]
     const tool = (answerRound.body.messages as Array<{ role: string; content: string }>).find(
       (message) => message.role === 'tool',
     )

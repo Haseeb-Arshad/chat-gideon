@@ -1,0 +1,24 @@
+/*
+ * Artifacts nested inside one artifact. A row keeps its children side by side
+ * and a column stacks them; each child keeps the size and look of its own type.
+ */
+
+.card-group {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.card-group[data-layout='column'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.card-group[data-layout='row'] {
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: start;
+}
+
+.card-group > * {
+  min-width: 0;
+}
