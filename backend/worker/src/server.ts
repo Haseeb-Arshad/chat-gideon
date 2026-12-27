@@ -24,7 +24,7 @@ export default {
   async queue(batch: MessageBatch<MemoryMaintenanceMessage>, env: Env) {
     for (const message of batch.messages) {
       try { await maintainMemoryScope(env, message.body); message.ack() }
-      catch { message.retry({ delaySeconds: 60 }); console.warn(JSON.stringify({ event: 'memory_maintenance_retry', attempt: message.attempts })) }
+      catch { message.retry({ delaySeconds: 300 }); console.warn(JSON.stringify({ event: 'memory_maintenance_retry', attempt: message.attempts })) }
     }
   },
   async fetch(request: Request, env: Env, ctx: WorkerContext) {

@@ -40,7 +40,7 @@ export async function dispatchMemoryMaintenance(env: Env): Promise<void> {
           OR ($1<>'' AND EXISTS (SELECT 1 FROM gideon_memory.assertions m WHERE m.scope_id=s.scope_id AND m.current_status='accepted' AND NOT EXISTS(SELECT 1 FROM gideon_memory.retrieval_embeddings v WHERE v.scope_id=m.scope_id AND v.assertion_id=m.assertion_id AND v.assertion_revision=m.current_revision AND v.model_id=$1 AND v.model_version=$2) AND NOT EXISTS(SELECT 1 FROM gideon_memory.embedding_exclusions v WHERE v.scope_id=m.scope_id AND v.assertion_id=m.assertion_id AND v.assertion_revision=m.current_revision AND v.model_id=$1 AND v.model_version=$2)))
           OR ($3 AND (d.refined_at IS NULL OR d.refined_at<now()-interval '1 day') AND (SELECT count(*) FROM gideon_memory.turn_traces t WHERE t.scope_id=s.scope_id)>=8))
         ORDER BY COALESCE(d.dispatched_at, 'epoch'), s.scope_id LIMIT 20 FOR UPDATE OF s SKIP LOCKED`,[embedding?.modelId ?? '',embedding?.modelVersion ?? '',env.GIDEON_MEMORY_REFINER_REMOTE_ALLOWED==='1'])
-      for (const row of ready.rows) await tx.query(`INSERT INTO gideon_memory.maintenance_dispatch (scope_id, dispatched_at, lease_until) VALUES ($1, now(), now()+interval '90 seconds') ON CONFLICT(scope_id) DO UPDATE SET dispatched_at=now(), lease_until=now()+interval '90 seconds'`, [row.scope_id])
+      for (const row of ready.rows) await tx.query(`INSERT INTO gideon_memory.maintenance_dispatch (scope_id, dispatched_at, lease_until) VALUES ($1, now(), now()+interval '6 minutes') ON CONFLICT(scope_id) DO UPDATE SET dispatched_at=now(), lease_until=now()+interval '6 minutes'`, [row.scope_id])
       return ready.rows
     })
     if (env.MEMORY_MAINTENANCE) {
@@ -66,7 +66,8 @@ export async function maintainMemoryScope(env: Env, message: MemoryMaintenanceMe
       extractor: extractor(env), includeKnownMemories: true,
       learning: env.GIDEON_MEMORY_LEARNING_ENABLED === '1',
       learningEnabledFor: owner => memoryLearningEnabled({ NODE_ENV: 'production', GIDEON_MEMORY_STAGE15_CUTOVER: env.GIDEON_MEMORY_STAGE15_CUTOVER, GIDEON_MEMORY_ROLLOUT_PERCENT: env.GIDEON_MEMORY_ROLLOUT_PERCENT, GIDEON_MEMORY_LEARNING_ENABLED: env.GIDEON_MEMORY_LEARNING_ENABLED }, owner),
-      limits: { learningJobs: 2, learningJobsPerScope: 2, projectionJobs: 8, promotions: 8, purgeTasks: 50 },
+      // Keep each queue invocation small enough to finish on the Free plan.
+      limits: { learningJobs: 1, learningJobsPerScope: 1, projectionJobs: 2, promotions: 4, purgeTasks: 10 },
     })
     const provider = embeddingProviderFromEnv(env)
     if (provider) await indexPendingMemories(session, provider)

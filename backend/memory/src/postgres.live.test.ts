@@ -255,6 +255,27 @@ describe.skipIf(!enabled)('Stage 03 PostgreSQL authority and fenced jobs', () =>
     expect(dead.status).toBe('dead')
   })
 
+  it('stops reclaiming exhausted expired jobs without disturbing active leases or fresh work', async () => {
+    const owner = session(`user/${run}-expired-attempts`)
+    await store.provisionTrustedContext(owner)
+    const at = '2026-09-21T00:02:00.000Z'
+    const events = [1, 2, 3].map(n => eventFor(owner, `${run}-exhausted`, n, at))
+    for (const event of events) await captureCommittedEvent(store, owner, event, { now: at })
+    await database.query(`UPDATE gideon_memory.jobs SET state='running', attempts=168, max_attempts=5,
+      lease_until=$2::timestamptz, worker_id='old' WHERE input_event_id=$1`, [events[0]!.id, '2026-09-21T00:01:59Z'])
+    await database.query(`UPDATE gideon_memory.jobs SET state='running', attempts=5, max_attempts=5,
+      lease_until=$2::timestamptz, worker_id='active' WHERE input_event_id=$1`, [events[1]!.id, '2026-09-21T00:05:00Z'])
+
+    expect(await claimJobs(store, { workerId: 'test-zero', scopeId: owner.scope.id, limit: 0, now: at })).toEqual([])
+    const claimed = await claimJobs(store, { workerId: 'test-bounded', scopeId: owner.scope.id, limit: 2, now: at })
+    expect(claimed.map(job => job.inputEventId)).toEqual([events[2]!.id])
+    const result = await database.query(`SELECT input_event_id, state, attempts, last_failure_code FROM gideon_memory.jobs WHERE input_event_id = ANY($1::text[])`, [events.map(event => event.id)])
+    const byId = new Map(result.rows.map(row => [row.input_event_id, row]))
+    expect(byId.get(events[0]!.id)).toMatchObject({ state: 'dead', attempts: 168, last_failure_code: 'attempts_exhausted' })
+    expect(byId.get(events[1]!.id)).toMatchObject({ state: 'running', attempts: 5 })
+    expect(byId.get(events[2]!.id)).toMatchObject({ state: 'running', attempts: 1 })
+  })
+
   it('rejects stale-fence completion after lease expiry and accepts only the replacement fence', async () => {
     const memorySession = session(`user/${run}-fence`)
     await store.provisionTrustedContext(memorySession)
