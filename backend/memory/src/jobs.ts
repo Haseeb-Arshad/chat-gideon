@@ -10,7 +10,10 @@ const EPOCHS = `${MEMORY_SCHEMA}.policy_epochs`
 const SUPPRESSIONS = `${MEMORY_SCHEMA}.deletion_suppressions`
 const RECOVERY_GUARDS = `${MEMORY_SCHEMA}.recovery_guards`
 
-export const DEFAULT_JOB_LEASE_MS = 30_000
+// A model call and its database work can exceed 30 seconds. Keep the lease
+// longer than the normal processing deadline so another worker cannot claim
+// a job while the first one is still finishing.
+export const DEFAULT_JOB_LEASE_MS = 5 * 60_000
 export const MAX_JOB_BATCH = 100
 export const MAX_JOB_ATTEMPTS = 5
 
@@ -84,6 +87,7 @@ function safeFailureCode(failure: JobFailure | MemoryFailure): string {
 export async function claimJobs(store: PostgresMemoryStore, options: ClaimJobsOptions): Promise<readonly ClaimedMemoryJob[]> {
   const workerId = options.workerId.trim()
   if (!workerId || workerId.length > 160) throw new Error('A bounded worker id is required.')
+  if (options.limit === 0) return []
   const limit = positiveInteger(options.limit ?? 1, 1, MAX_JOB_BATCH)
   const now = options.now ?? isoNow()
   const leaseMs = positiveInteger(options.leaseMs ?? DEFAULT_JOB_LEASE_MS, DEFAULT_JOB_LEASE_MS, 15 * 60_000)
@@ -95,6 +99,25 @@ export async function claimJobs(store: PostgresMemoryStore, options: ClaimJobsOp
   return store.pool.connect().then(async (client) => {
     try {
       await client.query('BEGIN')
+      // A worker can terminate without recording a failure. Expired claims
+      // must still respect the attempt limit, or they can be reclaimed forever.
+      // Lock only expired/available rows; never interfere with active leases.
+      await client.query(`
+        WITH exhausted AS (
+          SELECT job_id FROM ${JOBS}
+          WHERE ($2::text IS NULL OR scope_id = $2)
+            AND ($3::text[] IS NULL OR kind = ANY($3::text[]))
+            AND state IN ('pending', 'retry', 'running')
+            AND attempts >= max_attempts
+            AND available_at <= $1::timestamptz
+            AND (lease_until IS NULL OR lease_until <= $1::timestamptz)
+          ORDER BY available_at, created_at
+          FOR UPDATE SKIP LOCKED LIMIT $4
+        )
+        UPDATE ${JOBS} j SET state = 'dead', lease_until = NULL, worker_id = NULL,
+          last_failure_code = COALESCE(j.last_failure_code, 'attempts_exhausted'), updated_at = now()
+        FROM exhausted WHERE j.job_id = exhausted.job_id
+      `, [now, options.scopeId ?? null, kinds, limit])
       const result = await client.query<{
         job_id: string
         kind: MemoryJobKind
@@ -113,6 +136,7 @@ export async function claimJobs(store: PostgresMemoryStore, options: ClaimJobsOp
             FROM ${JOBS}
             WHERE ($2::text IS NULL OR scope_id = $2)
               AND state IN ('pending', 'retry', 'running')
+              AND attempts < max_attempts
               AND available_at <= $1::timestamptz
               AND (lease_until IS NULL OR lease_until <= $1::timestamptz)
               AND ($6::text[] IS NULL OR kind = ANY($6::text[]))
@@ -139,6 +163,7 @@ export async function claimJobs(store: PostgresMemoryStore, options: ClaimJobsOp
             FROM ${JOBS} c
             WHERE c.job_id IN (SELECT job_id FROM eligible WHERE scope_rank <= $8)
               AND c.state IN ('pending', 'retry', 'running')
+              AND c.attempts < c.max_attempts
               AND c.available_at <= $1::timestamptz
               AND (c.lease_until IS NULL OR c.lease_until <= $1::timestamptz)
             ORDER BY c.available_at, c.created_at
